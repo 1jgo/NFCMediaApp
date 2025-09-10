@@ -13,6 +13,7 @@ class NFCManager: NSObject, ObservableObject {
     @Published var isScanning = false
     @Published var lastReadMessage: String = ""
     @Published var errorMessage: String = ""
+    @Published var scanHistory: [String] = []
     
     private var session: NFCNDEFReaderSession?
     private var writeSession: NFCNDEFReaderSession?
@@ -64,6 +65,20 @@ class NFCManager: NSObject, ObservableObject {
         writeSession = nil
         isScanning = false
     }
+    
+    func addToHistory(_ message: String) {
+        if !message.isEmpty && !scanHistory.contains(message) {
+            scanHistory.insert(message, at: 0) // 最新的记录放在前面
+            // 限制历史记录数量，最多保存20条
+            if scanHistory.count > 20 {
+                scanHistory = Array(scanHistory.prefix(20))
+            }
+        }
+    }
+    
+    func clearHistory() {
+        scanHistory.removeAll()
+    }
 }
 
 // MARK: - NFCNDEFReaderSessionDelegate
@@ -98,6 +113,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                let record = message.records.first,
                let payload = String(data: record.payload, encoding: .utf8) {
                 self.lastReadMessage = payload
+                self.addToHistory(payload) // 添加到历史记录
                 self.errorMessage = ""
             } else {
                 self.errorMessage = "无法读取NFC标签内容"
@@ -142,6 +158,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                                   let record = message.records.first,
                                   let payload = String(data: record.payload, encoding: .utf8) {
                             self.lastReadMessage = payload
+                            self.addToHistory(payload) // 添加到历史记录
                             self.errorMessage = ""
                         } else {
                             self.errorMessage = "无法读取标签内容"

@@ -18,6 +18,7 @@ struct ReadNFCView: View {
     @State private var showingAlert = false
     @State private var alertMessage = ""
     @State private var isReading = false
+    @State private var showingHistory = false
     
     var body: some View {
         NavigationView {
@@ -72,6 +73,12 @@ struct ReadNFCView: View {
                         dismiss()
                     }
                 }
+                
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(action: { showingHistory = true }) {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                }
             }
         }
         .onReceive(nfcManager.$lastReadMessage) { message in
@@ -91,9 +98,17 @@ struct ReadNFCView: View {
         } message: {
             Text(alertMessage)
         }
+        .sheet(isPresented: $showingHistory) {
+            ScanHistoryView()
+        }
     }
     
     private func startReading() {
+        // 清空之前的结果
+        currentRecord = nil
+        nfcManager.lastReadMessage = ""
+        nfcManager.errorMessage = ""
+        
         isReading = true
         nfcManager.startReading()
     }
@@ -114,10 +129,12 @@ struct ReadNFCView: View {
 // MARK: - 媒体记录详情视图
 struct MediaRecordDetailView: View {
     let record: MediaRecord
+    @EnvironmentObject var nfcManager: NFCManager
     @State private var showingImageFullscreen = false
     @State private var selectedImageIndex = 0
     @State private var audioPlayer: AVAudioPlayer?
     @State private var isPlaying = false
+    @State private var isRescanning = false
     
     var body: some View {
         ScrollView {
@@ -128,11 +145,29 @@ struct MediaRecordDetailView: View {
                     .fontWeight(.bold)
                     .padding(.horizontal)
                 
-                // 创建时间
-                Text("创建时间: \(record.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .padding(.horizontal)
+                // 创建时间和重新扫描按钮
+                HStack {
+                    Text("创建时间: \(record.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    
+                    Spacer()
+                    
+                    Button(action: rescanNFC) {
+                        HStack {
+                            if isRescanning {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .blue))
+                                    .scaleEffect(0.8)
+                            }
+                            Text(isRescanning ? "扫描中..." : "重新扫描")
+                        }
+                        .font(.caption)
+                        .foregroundColor(.blue)
+                    }
+                    .disabled(isRescanning)
+                }
+                .padding(.horizontal)
                 
                 // 文字内容
                 if let textContent = record.textContent, !textContent.isEmpty {
@@ -195,6 +230,20 @@ struct MediaRecordDetailView: View {
         }
         .sheet(isPresented: $showingImageFullscreen) {
             ImageFullscreenView(imageURLs: record.imageURLs, selectedIndex: $selectedImageIndex)
+        }
+    }
+    
+    private func rescanNFC() {
+        isRescanning = true
+        nfcManager.lastReadMessage = ""
+        nfcManager.errorMessage = ""
+        nfcManager.startReading()
+        
+        // 监听扫描结果
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if !nfcManager.isScanning {
+                isRescanning = false
+            }
         }
     }
 }
@@ -321,6 +370,107 @@ struct ImageFullscreenView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - 扫描历史记录视图
+struct ScanHistoryView: View {
+    @EnvironmentObject var nfcManager: NFCManager
+    @EnvironmentObject var mediaRecordManager: MediaRecordManager
+    @Environment(\.dismiss) private var dismiss
+    
+    var body: some View {
+        NavigationView {
+            List {
+                if nfcManager.scanHistory.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 50))
+                            .foregroundColor(.gray)
+                        
+                        Text("暂无扫描历史")
+                            .font(.headline)
+                            .foregroundColor(.secondary)
+                        
+                        Text("扫描NFC标签后，历史记录将显示在这里")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 50)
+                    .listRowSeparator(.hidden)
+                } else {
+                    ForEach(Array(nfcManager.scanHistory.enumerated()), id: \.offset) { index, message in
+                        HistoryItemView(message: message, index: index)
+                    }
+                }
+            }
+            .navigationTitle("扫描历史")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") {
+                        dismiss()
+                    }
+                }
+                
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if !nfcManager.scanHistory.isEmpty {
+                        Button("清空") {
+                            nfcManager.clearHistory()
+                        }
+                        .foregroundColor(.red)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 历史记录项视图
+struct HistoryItemView: View {
+    let message: String
+    let index: Int
+    @EnvironmentObject var mediaRecordManager: MediaRecordManager
+    @State private var record: MediaRecord?
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("#\(index + 1)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.gray.opacity(0.2))
+                    .cornerRadius(4)
+                
+                Spacer()
+                
+                Text("扫描时间")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            
+            Text(message)
+                .font(.body)
+                .lineLimit(2)
+            
+            if let record = record {
+                Text(record.title)
+                    .font(.caption)
+                    .foregroundColor(.blue)
+            } else {
+                Text("未找到对应记录")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+            }
+        }
+        .padding(.vertical, 4)
+        .onAppear {
+            record = mediaRecordManager.getRecord(by: message)
         }
     }
 }
