@@ -25,7 +25,9 @@ class NFCManager: NSObject, ObservableObject {
     // MARK: - NFC Reading
     func startReading() {
         guard NFCNDEFReaderSession.readingAvailable else {
-            errorMessage = "NFC读取不可用"
+            DispatchQueue.main.async {
+                self.errorMessage = "NFC读取不可用，请确保设备支持NFC功能"
+            }
             return
         }
         
@@ -38,7 +40,9 @@ class NFCManager: NSObject, ObservableObject {
     // MARK: - NFC Writing
     func startWriting(message: String) {
         guard NFCNDEFReaderSession.readingAvailable else {
-            errorMessage = "NFC写入不可用"
+            DispatchQueue.main.async {
+                self.errorMessage = "NFC写入不可用，请确保设备支持NFC功能"
+            }
             return
         }
         
